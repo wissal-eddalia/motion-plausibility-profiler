@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><link rel="stylesheet" href="ui.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script><script src="data.js"></script><script src="profile.js"></script>
+<title>Plausibility map</title><script src="grid.js"></script><script src="models.js"></script>
+<h1>Which bird records deserve a second look?</h1>
+<div class="bar"><a href="index.html">Data analysis</a><a href="report.html">Report</a><a href="study.html">Take part in the study</a></div>
+<div class="bar" id="filters">
+<label>Observer <select id="user"><option value="">All (overview)</option></select></label>
+<label>Month <select id="month"><option value="">All</option></select></label>
+<label><input type="checkbox" id="grid"> Coverage grid</label><label><input type="checkbox" id="dis"> Only where rule and AI disagree</label></div>
+<div class="bar" id="legend"></div><div id="count" role="status"></div>
+<div class="main"><div id="map"></div><aside><div id="why">Click a point to see why it has its colour.</div><p><input id="note" placeholder="What do you know about it?"><select id="sure"><option>not sure</option><option>fairly sure</option><option>certain</option></select><button id="save">Add note</button></p><button id="export">Export notes</button></aside></div>
+<div id="prof"><b>Motion profile</b> (choose an observer). Dashed lines: 25 and 200 km/h. Dots are spaced by order, not by elapsed time.<svg id="profile"></svg></div>
+<h2>All methods on real records</h2><div id="summary" style="overflow-x:auto"></div>
+<script src="sky.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const CLASSES = [["ok", "#2873b8", "No motion warning (up to 25 km/h)"], ["doubt", "#e69500", "Doubtful (25 to 200)"], ["bad", "#c8321e", "Implausible (200 or more)"], ["unk", "#8a949a", "Cannot be judged (hollow)"]];
+const cls = d => d.speed_kmh == null ? "unk" : d.speed_kmh >= 200 ? "bad" : d.speed_kmh > 25 ? "doubt" : "ok";
+const color = d => CLASSES.find(c => c[0] == cls(d))[1];
+const map = baseMap(), layer = L.layerGroup().addTo(map), notes = [];
+let selected = null;
+$("legend").innerHTML = CLASSES.map(c => `<label><input type="checkbox" value="${c[0]}" checked><span class="k" style="background:${c[1]}"></span>${c[2]}</label>`).join("");
+const uniq = f => [...new Set(DATA.map(f))].sort();
+uniq(d => d.user).forEach(u => $("user").add(new Option(u)));
+uniq(d => d.t.slice(0, 7)).forEach(m => $("month").add(new Option(m)));
+const gridLayer = L.geoJSON(GRID, {
+  style: f => ({color: "#555", weight: .5, fillColor: "#5b3f99", fillOpacity: Math.min(.8, .1 + Math.log10(f.properties.n_observations) / 4)}),
+  onEachFeature: (f, l) => { const p = f.properties; l.bindTooltip(`${p.n_observations} records, ${p.n_users} observers, ${Math.round(100 * p.assessed_share)}% can be judged`); }});
+const disagree = d => new Set(Object.values(MODELS[d.obs_id] || {}).map(v => v[1])).size > 1;
+const table = (head, rows) => `<table><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`;
+const shown = () => { const on = [...document.querySelectorAll("#legend input:checked")].map(i => i.value);
+  return DATA.filter(d => (!$("user").value || d.user == $("user").value) && d.t.startsWith($("month").value) && on.includes(cls(d)) && (!$("dis").checked || disagree(d))); };
+function why(d) {
+  selected = d;
+  const s = d.speed_kmh == null ? "No other record by this observer within 24 h, so motion says nothing." : `Highest implied speed to a neighbouring record: <b>${d.speed_kmh.toFixed(1)} km/h</b>.`;
+  $("why").innerHTML = `<h3>Why this colour?</h3><p>${s}</p>${MODELS[d.obs_id] ? table(["Method", "Verdict", "Rank"], Object.entries(MODELS[d.obs_id]).map(([n, [top, f]]) => [n, f ? "⚑ flagged" : "not flagged", "top " + top + "%"])) : "<p>No method can judge this record.</p>"}<p>Random Forest learned from fake errors only, so treat it with care.</p><p>${d.t} UTC, ${d.license}. <a target="_blank" href="https://www.inaturalist.org/observations/${d.obs_id}">Open the original</a></p><p>A warning is a reason to check, not proof of error. Car, train or plane travel can explain it.</p>`;
+  draw(false);
+}
+function draw(fit) {
+  const pts = shown(), one = $("user").value;
+  layer.clearLayers();
+  if (one) L.polyline(pts.map(d => [d.lat, d.lon]), {color: "#666", weight: 1, dashArray: "4"}).addTo(layer);
+  pts.forEach(d => L.circleMarker([d.lat, d.lon], {radius: d === selected ? 10 : 5, color: d === selected ? "#000" : color(d), weight: d === selected ? 3 : 1.5, fillOpacity: cls(d) == "unk" ? 0 : .8}).on("click", () => why(d)).addTo(layer));
+  $("count").textContent = `${pts.length} of ${DATA.length} records shown. Only openly licensed records from observers with 2 or more are mapped.`;
+  drawProfile($("profile"), one ? pts : [], color, why, selected);
+  if (fit && pts.length) map.fitBounds(pts.map(d => [d.lat, d.lon]), {maxZoom: 13});
+}
+$("filters").onchange = $("legend").onchange = e => {
+  if (e.target.id == "grid") e.target.checked ? gridLayer.addTo(map) : gridLayer.remove();
+  else draw(true);
+};
+$("save").onclick = () => { if (!selected || !$("note").value) return; notes.push({obs_id: selected.obs_id, note: $("note").value, certainty: $("sure").value}); $("note").value = ""; $("save").textContent = `Add note (${notes.length} saved)`; };
+$("export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(notes, null, 2)])); a.download = "notes.json"; a.click(); };
+$("summary").innerHTML = table(["Method", "Flagged", "Also flagged by rule", "Only this method"], SUMMARY);
+draw(true);
+</script>
+<style>td,th{text-align:left;padding:.2rem .5rem;border-bottom:1px solid var(--line);font-size:.85rem}#map,aside,#prof{border-radius:1rem}</style>

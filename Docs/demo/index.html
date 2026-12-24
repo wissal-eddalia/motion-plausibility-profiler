@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bird records in France: data analysis</title>
+<link rel="stylesheet" href="style.css">
+<header><h1>Bird records in France</h1><a class="btn" href="report.html">Read the report</a> <a class="btn" href="map.html">Open the map</a></header>
+<div class="stats" id="stats"></div>
+<h2>Is the data good?</h2><div class="scroll"><table id="checks"></table></div>
+<div class="grid" id="charts"></div>
+<h2>Descriptive statistics</h2><div class="scroll"><table id="desc"></table></div>
+<h2>Statistical tests</h2><div class="scroll"><table id="tests"></table></div>
+<p>Tests treat records as independent. Many come from the same few users, so read the p-values as optimistic.</p>
+<h2>Speed rule and Isolation Forest</h2>
+<h3>Finding injected errors</h3>
+<div class="scroll"><table id="evaluation"></table></div>
+<h3>Flags on real records</h3>
+<div class="scroll"><table id="agreement"></table></div>
+<p>Average precision matters most here, because errors are rare. Agreement does not show which method is right.</p>
+<script src="sky.js"></script>
+<script src="eda_data.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+$("stats").innerHTML=[[EDA.n,"records"],[EDA.users,"users"],[EDA.species,"species"],[EDA.timed,"have a time"]].map(([v,l])=>`<div><b>${v}</b>${l}</div>`).join("");
+const table=(id,head,rows)=>$(id).innerHTML=[head,...rows].map((r,i)=>"<tr>"+r.map(c=>i?`<td>${c}</td>`:`<th>${c}</th>`).join("")+"</tr>").join("");
+table("checks",["Check","Value","Result","Rule"],EDA.checks);
+table("desc",["Variable","n","Mean","Std","Min","Q1","Median","Q3","Max","Skew"],EDA.desc);
+table("tests",["Question","Result","p-value"],EDA.tests);
+table("evaluation",["Injected error","Method","ROC AUC","Average precision"],EDA.evaluation);
+table("agreement",["Both flag","Only rule","Only forest","Neither"],EDA.agreement);
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+if(window.Chart){Chart.defaults.color=css("--mute");Chart.defaults.borderColor=css("--line");
+for(const [title,[labels,data]] of Object.entries(EDA.charts)){
+  const s=document.createElement("section");s.innerHTML=`<h3>${title}</h3><canvas></canvas>`;$("charts").append(s);
+  new Chart(s.querySelector("canvas"),{type:"bar",data:{labels,datasets:[{data,backgroundColor:css("--blue")}]},
+    options:{indexAxis:title.includes("species")?"y":"x",plugins:{legend:{display:false}}}});
+}}else $("charts").textContent="Charts need an internet connection to load.";
+</script>
